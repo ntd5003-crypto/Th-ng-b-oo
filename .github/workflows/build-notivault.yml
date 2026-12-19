@@ -1,0 +1,92 @@
+
+name: Build NotiVault 3.1.2 Modified
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '.github/workflows/build-notivault-v312.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Modified NotiVault APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Locate project
+        shell: bash
+        run: |
+          set -e
+          echo "Searching Android project..."
+
+          if [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          else
+            DIR=$(find . -maxdepth 4 -type f \( \
+              -name settings.gradle -o \
+              -name settings.gradle.kts \
+            \) | head -n 1 | xargs -r dirname)
+
+            if [ -z "$DIR" ]; then
+              echo "ERROR: Cannot find Android project"
+              exit 1
+            fi
+
+            echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          fi
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+
+      - name: Find APK
+        shell: bash
+        run: |
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+          find "$PROJECT_DIR" -type f -name "*.apk" \
+            -exec cp {} "$GITHUB_WORKSPACE/output/" \;
+
+          if [ -z "$(ls -A "$GITHUB_WORKSPACE/output")" ]; then
+            echo "ERROR: No APK generated"
+            exit 1
+          fi
+
+          ls -lh "$GITHUB_WORKSPACE/output"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NotiVault-3.1.2-Modified-APK
+          path: output/*.apk
+          if-no-files-found: error
+          retention-days: 30
