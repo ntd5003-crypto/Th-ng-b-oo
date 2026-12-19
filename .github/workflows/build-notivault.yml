@@ -1,58 +1,61 @@
 
-name: Build NotiVault 3.1.2 Modified
+name: Build NotiVault 3.1.2 Fixed
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - '**'
-      - '.github/workflows/build-notivault-v312.yml'
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build Modified NotiVault APK
+    name: Extract and Build NotiVault
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Locate project
-        shell: bash
-        run: |
-          set -e
-          echo "Searching Android project..."
-
-          if [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then
-            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
-          else
-            DIR=$(find . -maxdepth 4 -type f \( \
-              -name settings.gradle -o \
-              -name settings.gradle.kts \
-            \) | head -n 1 | xargs -r dirname)
-
-            if [ -z "$DIR" ]; then
-              echo "ERROR: Cannot find Android project"
-              exit 1
-            fi
-
-            echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-          fi
-
-      - name: Setup Java
+      - name: Setup Java 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+
+      - name: Extract source ZIP
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p source
+
+          ZIP=$(find . -maxdepth 3 -type f -iname '*.zip' \
+            ! -path './source/*' | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Khong tim thay file source ZIP."
+            echo "Hay upload NotiVault-3.1.2-every-notification-source.zip vao repository."
+            exit 1
+          fi
+
+          echo "Found source: $ZIP"
+          unzip -q "$ZIP" -d source
+
+          PROJECT=$(find source -type f -name gradlew \
+            -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: ZIP khong chua gradlew."
+            find source -maxdepth 4 -type f | head -n 50
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          echo "Android project: $PROJECT"
 
       - name: Build APK
         shell: bash
@@ -60,33 +63,35 @@ jobs:
           set -e
           cd "$PROJECT_DIR"
 
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon
-          else
-            gradle assembleDebug --no-daemon
-          fi
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
 
-      - name: Find APK
+      - name: Prepare APK and source
         shell: bash
         run: |
           set -e
-          mkdir -p "$GITHUB_WORKSPACE/output"
+          mkdir -p output
 
-          find "$PROJECT_DIR" -type f -name "*.apk" \
-            -exec cp {} "$GITHUB_WORKSPACE/output/" \;
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk" \
+            -type f -name '*.apk' | head -n 1)
 
-          if [ -z "$(ls -A "$GITHUB_WORKSPACE/output")" ]; then
-            echo "ERROR: No APK generated"
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK not generated."
             exit 1
           fi
 
+          cp "$APK" output/NotiVault-3.1.2-debug.apk
+
+          cd "$PROJECT_DIR"
+          zip -qr "$GITHUB_WORKSPACE/output/NotiVault-3.1.2-source.zip" . \
+            -x ".git/*" "app/build/*" ".gradle/*"
+
           ls -lh "$GITHUB_WORKSPACE/output"
 
-      - name: Upload APK
+      - name: Upload APK and source ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: NotiVault-3.1.2-Modified-APK
-          path: output/*.apk
+          name: NotiVault-3.1.2-Build
+          path: output/*
           if-no-files-found: error
           retention-days: 30
